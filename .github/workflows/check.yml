@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # 用于确认 artifact 元数据已同步
   pages: write
   id-token: write
 
@@ -113,13 +114,32 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: public
 
+      - name: Wait for artifact metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          api="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts"
+          for i in $(seq 1 12); do
+            count=$(curl -sS -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "${api}" | python -c 'import json,sys; print(sum(1 for a in json.load(sys.stdin).get("artifacts",[]) if a.get("name")=="github-pages"))' 2>/dev/null || echo 0)
+            if [ "${count}" -ge 1 ]; then
+              echo "artifact github-pages 已可见（第 ${i} 次查询）"
+              exit 0
+            fi
+            echo "artifact 元数据尚未同步，等待 5 秒（${i}/12）"
+            sleep 5
+          done
+          echo "::error::artifact 上传后 60 秒仍不可见，可能是 GitHub 平台故障，请稍后重跑"
+          exit 1
+
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
       - name: Show site URL
         run: |
